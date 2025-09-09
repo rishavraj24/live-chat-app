@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Real-Time Chat | Evolved</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            background: radial-gradient(ellipse at bottom, #6B0000, #000000);
+            background-repeat: no-repeat;
+            background-attachment: fixed;
+        }
+        #app-container {
+            background-color: rgba(20, 20, 30, 0.75);
+            backdrop-filter: blur(16px) saturate(180%);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        #chat-messages::-webkit-scrollbar { width: 8px; }
+        #chat-messages::-webkit-scrollbar-track { background: transparent; }
+        #chat-messages::-webkit-scrollbar-thumb { background: #4a5568; border-radius: 4px; }
+        #chat-messages::-webkit-scrollbar-thumb:hover { background: #718096; }
+    </style>
+</head>
+<body>
+
+    <div id="username-prompt" class="bg-gray-800 p-8 rounded-lg shadow-xl z-20 border border-gray-700">
+        <h2 class="text-2xl font-bold mb-4 text-white">Choose Your Name</h2>
+        <form id="username-form">
+            <input type="text" id="username-input" placeholder="Your name..." class="w-full p-3 bg-gray-700 border border-gray-600 text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-500" required>
+            <button type="submit" class="w-full mt-4 bg-gradient-to-r from-blue-500 to-cyan-400 text-white font-semibold py-3 rounded-lg hover:from-blue-600 hover:to-cyan-500 transition-all">
+                Enter Chat
+            </button>
+        </form>
+    </div>
+
+    <div id="app-container" class="hidden w-full max-w-2xl h-full md:h-auto md:max-h-[700px] text-white rounded-lg shadow-2xl flex flex-col">
+        <header class="bg-black/20 p-4 rounded-t-lg flex justify-between items-center">
+            <h1 class="text-2xl font-bold text-gray-100">Cyber Chat</h1>
+            <div class="text-sm">
+                <span class="font-medium text-gray-300">Logged in as:</span>
+                <span id="user-id" class="font-mono bg-cyan-800/50 px-2 py-1 rounded"></span>
+            </div>
+        </header>
+
+        <div id="chat-messages" class="flex-1 p-6 overflow-y-auto">
+             <div id="loading" class="flex items-center justify-center h-full">
+                 <div class="text-gray-400">Loading messages...</div>
+             </div>
+        </div>
+        
+        <div id="typing-indicator" class="h-6 px-6 pb-2 text-sm text-gray-400 italic"></div>
+
+        <footer class="p-4 bg-black/20 border-t border-gray-700/50 rounded-b-lg">
+            <div class="mb-2">
+                <input type="search" id="search-input" placeholder="🔍 Search messages..." class="w-full p-2 bg-gray-900/70 border border-gray-600 text-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-500">
+            </div>
+            <form id="message-form" class="flex items-center space-x-4">
+                <input type="text" id="message-input" placeholder="Type your message..." autocomplete="off" class="flex-1 p-3 bg-gray-900/70 border border-gray-600 text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-500">
+                <button type="submit" class="bg-gradient-to-r from-blue-500 to-cyan-400 text-white font-semibold px-6 py-3 rounded-lg hover:from-blue-600 hover:to-cyan-500 transition-all">
+                    Send
+                </button>
+            </form>
+        </footer>
+    </div>
+
+    <script type="module">
+        const firebaseConfig = {
+            apiKey: "AIzaSyD9erb4mPER0TWPkyOSyJp50RaVbqEHdtM",
+            authDomain: "live-chat-app-test.firebaseapp.com",
+            projectId: "live-chat-app-test",
+            storageBucket: "live-chat-app-test.appspot.com",
+            messagingSenderId: "757972221372",
+            appId: "1:757972221372:web:b0dc34800d467a37ed7fb9"
+        };
+
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, query, orderBy, onSnapshot, serverTimestamp, doc, setDoc, deleteDoc, updateDoc, arrayUnion } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        const elements = {
+            chatMessages: document.getElementById('chat-messages'),
+            messageForm: document.getElementById('message-form'),
+            messageInput: document.getElementById('message-input'),
+            userIdDisplay: document.getElementById('user-id'),
+            loadingSpinner: document.getElementById('loading'),
+            usernamePrompt: document.getElementById('username-prompt'),
+            usernameForm: document.getElementById('username-form'),
+            usernameInput: document.getElementById('username-input'),
+            appContainer: document.getElementById('app-container'),
+            typingIndicator: document.getElementById('typing-indicator'),
+            searchInput: document.getElementById('search-input')
+        };
+        
+        let currentUser = { id: null, name: 'Anonymous' };
+        let allMessages = [];
+
+        onAuthStateChanged(auth, user => {
+            if (user) currentUser.id = user.uid;
+            else signInAnonymously(auth).catch(e => console.error("Auth Error:", e));
+        });
+        
+        elements.usernameForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const username = elements.usernameInput.value.trim();
+            if (username) {
+                currentUser.name = username;
+                elements.userIdDisplay.textContent = username;
+                elements.usernamePrompt.classList.add('hidden');
+                elements.appContainer.classList.remove('hidden');
+                listenForMessages();
+                listenForTyping();
+                elements.messageInput.focus();
+            }
+        });
+
+        function listenForMessages() {
+            const q = query(collection(db, "messages"), orderBy("timestamp"));
+            onSnapshot(q, (snapshot) => {
+                elements.loadingSpinner.style.display = 'none';
+                allMessages = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                renderMessages(allMessages);
+            }, e => console.error("Message Fetch Error:", e));
+        }
+        
+        // --- IMPROVED: TYPING INDICATOR LOGIC ---
+        function listenForTyping() {
+            onSnapshot(collection(db, "typing"), (snapshot) => {
+                const now = Date.now();
+                const typingUsers = snapshot.docs
+                    .filter(doc => {
+                        const docTime = doc.data().timestamp?.toMillis() || 0;
+                        // Only consider users who typed in the last 5 seconds
+                        return (now - docTime < 5000) && doc.id !== currentUser.id;
+                    })
+                    .map(doc => escapeHTML(doc.data().name));
+                
+                if (typingUsers.length === 0) elements.typingIndicator.textContent = '';
+                else if (typingUsers.length === 1) elements.typingIndicator.textContent = `${typingUsers[0]} is typing...`;
+                else elements.typingIndicator.textContent = `${typingUsers.join(', ')} are typing...`;
+            });
+        }
+
+        function setupMessageObserver() {
+            const options = { root: elements.chatMessages, threshold: 0.8 };
+            const observer = new IntersectionObserver((entries, observer) => {
+                entries.forEach(entry => {
+                    if (entry.isIntersecting) {
+                        const messageDiv = entry.target;
+                        const messageId = messageDiv.getAttribute('data-id');
+                        const messageData = allMessages.find(msg => msg.id === messageId);
+                        if (messageData && !messageData.seenBy.includes(currentUser.id) && messageData.userId !== currentUser.id) {
+                            const messageRef = doc(db, 'messages', messageId);
+                            updateDoc(messageRef, { seenBy: arrayUnion(currentUser.id) });
+                        }
+                        observer.unobserve(messageDiv);
+                    }
+                });
+            }, options);
+            return observer;
+        }
+        const messageObserver = setupMessageObserver();
+
+        function renderMessages(messages) {
+            elements.chatMessages.innerHTML = '';
+            messages.forEach(msg => displayMessage(msg));
+            setTimeout(() => {
+                elements.chatMessages.scrollTop = elements.chatMessages.scrollHeight;
+            }, 0);
+        }
+
+        function displayMessage(message) {
+            const isCurrentUser = message.userId === currentUser.id;
+            const messageContainer = document.createElement('div');
+            messageContainer.setAttribute('data-id', message.id);
+            messageContainer.className = `group relative flex mb-4 ${isCurrentUser ? 'justify-end' : 'justify-start'}`;
+            
+            const displayName = message.username ? escapeHTML(message.username) : message.userId.substring(0, 6);
+            const messageBubbleColor = isCurrentUser 
+                ? 'bg-gradient-to-br from-cyan-500 to-blue-600' 
+                : 'bg-gray-700/50';
+
+            const deleteButtonHTML = isCurrentUser
+                ? `<button data-id="${message.id}" class="delete-btn absolute top-0 -left-8 text-gray-500 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity">🗑️</button>`
+                : '';
+            
+            let seenStatusHTML = '';
+            if (isCurrentUser) {
+                const isSeen = message.seenBy && message.seenBy.length > 0;
+                const checkmarkColor = isSeen ? 'text-cyan-400 font-bold' : 'text-gray-500';
+                const checkmarks = isSeen ? '✓✓' : '✓';
+                seenStatusHTML = `<span class="mr-2 ${checkmarkColor}">${checkmarks}</span>`;
+            }
+
+            messageContainer.innerHTML = `
+                ${deleteButtonHTML}
+                <div class="max-w-xs md:max-w-md">
+                    <div class="text-xs text-gray-400 mb-1 ${isCurrentUser ? 'text-right' : 'text-left'}">${displayName}</div>
+                    <div class="px-4 py-3 rounded-lg shadow-md ${messageBubbleColor}">
+                        <p class="text-sm break-words text-gray-100">${escapeHTML(message.text)}</p>
+                        <div class="text-xs mt-2 text-gray-300/70 flex items-center ${isCurrentUser ? 'justify-end' : 'justify-start'}">
+                            ${seenStatusHTML}
+                            <span>${formatTimestamp(message.timestamp)}</span>
+                        </div>
+                    </div>
+                </div>
+            `;
+            elements.chatMessages.appendChild(messageContainer);
+            messageObserver.observe(messageContainer);
+        }
+
+        elements.messageForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const text = elements.messageInput.value.trim();
+            if (text && currentUser.id) {
+                try {
+                    await addDoc(collection(db, "messages"), {
+                        text,
+                        userId: currentUser.id,
+                        username: currentUser.name,
+                        timestamp: serverTimestamp(),
+                        seenBy: []
+                    });
+                    elements.messageInput.value = '';
+                } catch (error) { console.error("Send Error:", error); }
+            }
+        });
+        
+        // --- IMPROVED: TYPING INDICATOR LOGIC ---
+        elements.messageInput.addEventListener('input', () => {
+            const typingRef = doc(db, 'typing', currentUser.id);
+            // Set a timestamp to show the user is currently typing
+            setDoc(typingRef, { 
+                name: currentUser.name,
+                timestamp: serverTimestamp() 
+            });
+        });
+        
+        elements.searchInput.addEventListener('input', (e) => {
+            const searchTerm = e.target.value.toLowerCase();
+            const filteredMessages = allMessages.filter(msg => 
+                msg.text && msg.text.toLowerCase().includes(searchTerm)
+            );
+            renderMessages(filteredMessages);
+        });
+        
+        elements.chatMessages.addEventListener('click', async (e) => {
+            const deleteButton = e.target.closest('.delete-btn');
+            if (deleteButton) {
+                const messageId = deleteButton.getAttribute('data-id');
+                const messageToDelete = allMessages.find(msg => msg.id === messageId);
+                if (messageToDelete && messageToDelete.userId === currentUser.id) {
+                    if (confirm('Are you sure you want to delete this message?')) {
+                        await deleteDoc(doc(db, 'messages', messageId));
+                    }
+                }
+            }
+        });
+
+        const formatTimestamp = (ts) => ts ? ts.toDate().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+        const escapeHTML = (str) => Object.assign(document.createElement('div'), { textContent: str }).innerHTML;
+    </script>
+</body>
+</html>
